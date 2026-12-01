@@ -13,7 +13,7 @@ import {
 } from "@t3tools/shared/usageLimits";
 import * as Schema from "effect/Schema";
 import { describe, expect, it } from "vite-plus/test";
-import { parseOpenCodexAccounts } from "./openCodex.ts";
+import { parseOpenCodexAccounts, readOpenCodexAccounts } from "./openCodex.ts";
 
 const checkedAt = "2026-12-01T00:00:00.000Z";
 const account = {
@@ -81,6 +81,65 @@ describe("OpenCodex account list", () => {
     expect(() => read([account, account])).toThrow();
     expect(() => read([{ ...account, provider: "other" }])).toThrow();
   });
+});
+
+it("reads missing balances independently with passive account commands", async () => {
+  const ids = ["__main__", "broken", "work", "-invalid", "listed", "malformed"];
+  const commands: string[][] = [];
+  const accounts = await readOpenCodexAccounts(
+    checkedAt,
+    new AbortController().signal,
+    async (args) => {
+      commands.push(args);
+      if (args[1] === "list") {
+        return JSON.stringify({
+          accounts: ids.map((id) => ({
+            ...account,
+            id,
+            quota: { weeklyPercent: 25, resetCredits: id === "listed" ? 2 : undefined },
+          })),
+        });
+      }
+      if (args[2] === "broken") throw new Error("offline");
+      if (args[2] === "malformed") return '{"available_count":-1}';
+      return JSON.stringify({
+        available_count: args[2] === "main" ? 3 : 0,
+        total_earned_count: 10,
+      });
+    },
+  );
+  expect(commands[0]).toEqual(["account", "list", "openai", "--quota", "--json"]);
+  expect(commands.slice(1).sort()).toEqual(
+    ["broken", "main", "malformed", "work"].map((id) => ["account", "reset-credits", id, "--json"]),
+  );
+  expect(accounts.map((row) => row.usageLimits.resetCredits?.availableCount)).toEqual([
+    3,
+    undefined,
+    0,
+    undefined,
+    2,
+    undefined,
+  ]);
+  expect(accounts.map((row) => row.usageLimits.windows[0]?.usedPercent)).toEqual(ids.map(() => 25));
+});
+
+it("cancels active balance reads and skips queued accounts on interruption", async () => {
+  const controller = new AbortController();
+  const started: string[] = [];
+  const result = readOpenCodexAccounts(checkedAt, controller.signal, async (args, signal) => {
+    if (args[1] === "list") {
+      return JSON.stringify({
+        accounts: ["one", "two", "three"].map((id) => ({ ...account, id })),
+      });
+    }
+    started.push(args[2]!);
+    queueMicrotask(() => controller.abort());
+    return new Promise<string>((_, reject) => {
+      signal.addEventListener("abort", () => reject(signal.reason), { once: true });
+    });
+  });
+  await expect(result).rejects.toMatchObject({ name: "AbortError" });
+  expect(started).toEqual(["one", "two"]);
 });
 
 it("keeps accounts with identical masked emails separate in native pools", () => {

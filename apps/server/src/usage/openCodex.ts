@@ -18,6 +18,12 @@ function text(value: unknown) {
   return typeof value === "string" ? value.trim() || undefined : undefined;
 }
 
+function resetCredits(count: unknown) {
+  return typeof count === "number" && Number.isSafeInteger(count) && count >= 0
+    ? { availableCount: count }
+    : undefined;
+}
+
 function resetTime(value: unknown) {
   if (typeof value !== "number" || value <= 0) return undefined;
   // OpenCodex stores both WHAM seconds and epoch milliseconds.
@@ -81,7 +87,6 @@ export function parseOpenCodexAccounts(json: string, checkedAt: string): UsageLi
     ids.add(id);
     const quota = record(row.quota) ?? {};
     const windows = quotaWindows(quota);
-    const count = quota.resetCredits;
     const label = text(row.label);
     return {
       driver: ProviderDriverKind.make("codex"),
@@ -92,21 +97,54 @@ export function parseOpenCodexAccounts(json: string, checkedAt: string): UsageLi
       usageLimits: {
         checkedAt,
         windows,
-        ...(typeof count === "number" && Number.isSafeInteger(count) && count >= 0
-          ? { resetCredits: { availableCount: count } }
-          : {}),
+        resetCredits: resetCredits(quota.resetCredits),
         ...(windows.length ? {} : { unavailable: { reason: "probeFailed" as const } }),
       },
     };
   });
 }
 
-export async function readOpenCodexAccounts(checkedAt: string, signal: AbortSignal) {
-  const { stdout } = await execute("ocx", ["account", "list", "openai", "--quota", "--json"], {
+async function readOcx(args: string[], signal: AbortSignal) {
+  const { stdout } = await execute("ocx", args, {
     encoding: "utf8",
     timeout: 10_000,
     maxBuffer: 1024 * 1024,
     signal,
   });
-  return parseOpenCodexAccounts(stdout, checkedAt);
+  return stdout;
+}
+
+export async function readOpenCodexAccounts(
+  checkedAt: string,
+  signal: AbortSignal,
+  read = readOcx,
+) {
+  const list = await read(["account", "list", "openai", "--quota", "--json"], signal);
+  const accounts = parseOpenCodexAccounts(list, checkedAt);
+  const remaining = accounts.entries();
+  const deadline = AbortSignal.any([signal, AbortSignal.timeout(5_000)]);
+
+  async function readBalances() {
+    for (const [index, account] of remaining) {
+      if (deadline.aborted) return;
+      if (account.usageLimits.resetCredits || account.id.startsWith("-")) continue;
+      const id = account.id === "__main__" ? "main" : account.id;
+      try {
+        const json = await read(["account", "reset-credits", id, "--json"], deadline);
+        const balance = resetCredits(record(JSON.parse(json))?.available_count);
+        if (balance) {
+          accounts[index] = {
+            ...account,
+            usageLimits: { ...account.usageLimits, resetCredits: balance },
+          };
+        }
+      } catch {
+        // A failed balance read leaves this account's quota windows usable.
+      }
+    }
+  }
+
+  await Promise.all([readBalances(), readBalances()]);
+  signal.throwIfAborted();
+  return accounts;
 }

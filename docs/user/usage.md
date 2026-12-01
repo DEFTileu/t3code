@@ -48,7 +48,7 @@ Open **Settings → Providers → Usage providers → Add hub**, choose the envi
 
 ## Read OpenCodex limits
 
-Enable **OpenCodex** under **Settings → Providers → Usage providers** on the environment running OpenCodex. The T3 server needs `ocx` on its PATH. Each refresh reads `ocx account list openai --quota --json`. Open **Usage → Limits** and select an account segment to see its remaining percentage and reported reset time. OpenCodex continues to route its own requests.
+Enable **OpenCodex** under **Settings → Providers → Usage providers** on the environment running OpenCodex. The T3 server needs `ocx` on its PATH. Each refresh reads `ocx account list openai --quota --json`. When the list omits a reset-credit balance, T3 requests it with `ocx account reset-credits <account> --json`. Open **Usage → Limits** and select an account segment to see its remaining percentage, reported reset time, and available reset credits when reported. OpenCodex continues to route its own requests.
 
 ## Connect an HTTP quota source
 
