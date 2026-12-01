@@ -13,6 +13,7 @@ import {
   AlertDialogPopup,
   AlertDialogTitle,
 } from "../ui/alert-dialog";
+import { Switch } from "../ui/switch";
 import { Button } from "../ui/button";
 import { AddUsageLimitSourceDialog } from "./AddUsageLimitSourceDialog";
 import { useSearchableSetting } from "./settingsSearch";
@@ -24,11 +25,13 @@ export function UsageProviderSettings({
   environmentId,
   environmentLabel,
   sources,
+  openCodexEnabled,
   readOnly,
 }: {
   readonly environmentId: EnvironmentId;
   readonly environmentLabel: string;
   readonly sources: UnifiedSettings["usageLimitSources"];
+  readonly openCodexEnabled: boolean;
   readonly readOnly: boolean;
 }) {
   const gt = useGT();
@@ -56,7 +59,19 @@ export function UsageProviderSettings({
           ) : null
         }
       >
-        {entries.length === 0 ? (
+        <SettingsRow
+          title="OpenCodex"
+          description={<code>ocx account list openai --quota --json</code>}
+          control={
+            <Switch
+              aria-label="OpenCodex"
+              checked={openCodexEnabled}
+              disabled={readOnly}
+              onCheckedChange={(openCodexUsageEnabled) => updateSettings({ openCodexUsageEnabled })}
+            />
+          }
+        />
+        {entries.length === 0 && !openCodexEnabled ? (
           <SettingsRow title={gt("No usage sources configured.")} />
         ) : (
           entries.map(([id, source]) => {

@@ -46,6 +46,10 @@ Usage aggregates history across Codex, Claude Code, Grok Build, OpenCode, Antigr
 
 Open **Settings → Providers → Usage providers → Add hub**, choose the environment, and enter the hub URL and management key. Pools Codex, Claude, and Grok accounts under **Usage → Limits** (including Codex **Use reset**). Configure the provider's endpoint to the same URL if you want threads to display that hub's limits.
 
+## Read OpenCodex limits
+
+Enable **OpenCodex** under **Settings → Providers → Usage providers** on the environment running OpenCodex. The T3 server needs `ocx` on its PATH. Each refresh reads `ocx account list openai --quota --json`. Open **Usage → Limits** and select an account segment to see its remaining percentage and reported reset time. OpenCodex continues to route its own requests.
+
 ## Connect an HTTP quota source
 
 Open **Settings → Providers → Usage providers → Add HTTP source** with a GET endpoint (and optional bearer token) returning:

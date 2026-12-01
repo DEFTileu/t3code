@@ -200,11 +200,19 @@ function SegmentPopover({
       </div>
       <div className="flex flex-col gap-1 border-t border-border/60 pt-2.5">
         <Row label={gt("Left", { $context: "remaining usage" })}>{remaining}%</Row>
-        {window.resetsAt ? (
-          <Row label={gt("Resets", { $context: "when the usage window resets" })}>
-            {formatUpcomingTimestamp(window.resetsAt, timestampFormat, now, undefined, m)}
-            {resetsIn ? ` · ${resetsIn}` : ""}
-          </Row>
+        <Row label={gt("Resets", { $context: "when the usage window resets" })}>
+          {window.resetsAt
+            ? formatUpcomingTimestamp(window.resetsAt, timestampFormat, now, undefined, m)
+            : gt("Unknown")}
+          {resetsIn ? ` · ${resetsIn}` : ""}
+        </Row>
+        {account.limits.resetCredits ? (
+          <span>
+            {gt(
+              "{count, plural, one {{count} reset credit banked} other {{count} reset credits banked}}",
+              { count: account.limits.resetCredits.availableCount },
+            )}
+          </span>
         ) : null}
         {timeLeft !== null ? (
           <Row label={gt("Even pace")}>{gt("{timeLeft}% left by now", { timeLeft })}</Row>
@@ -574,7 +582,7 @@ function PoolBar({
               index={position + 1}
               showAccountName={pool.columns.length > 1}
             />
-          ) : pool.kind === "monthly" && member.account.limits.zeroSpendCap ? (
+          ) : (
             <div
               key={member.account.key}
               style={{ gridColumn: position + 1, gridRow: 1 }}
@@ -584,9 +592,11 @@ function PoolBar({
                 account={member.account}
                 className="hidden min-w-0 truncate @2xl/pool:inline-flex"
               />
-              {gt("$0 cap")}
+              {pool.kind === "monthly" && member.account.limits.zeroSpendCap
+                ? gt("$0 cap")
+                : gt("Unknown")}
             </div>
-          ) : null,
+          ),
         )}
       </div>
     </div>

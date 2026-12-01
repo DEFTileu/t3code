@@ -272,7 +272,7 @@ const hubRowKey = (
   source: UsageLimitSourceSnapshot,
   account: UsageLimitSourceAccount,
 ) =>
-  resolveKey(account) ??
+  (source.kind === "opencodex" && account.email?.includes("*") ? null : resolveKey(account)) ??
   `${hubIdentity(environmentId, source)}:${account.id}${account.workspaceId ? `:${account.workspaceId}` : ""}`;
 
 // Source ids are environment-local, so only a remote endpoint names the same hub across environments.
@@ -434,7 +434,7 @@ export function collectLimitAccounts(presentations: LimitPresentations): readonl
         merge(hubRowKey(resolveKey, environmentId, source, account), {
           key,
           driver: account.driver,
-          displayName: account.email ? null : hubAccountName(account),
+          displayName: account.label ?? (account.email ? null : hubAccountName(account)),
           email: account.email,
           plan: account.plan,
           accentColor: undefined,
@@ -617,7 +617,9 @@ function planCapacity(account: LimitAccount, kind: ServerProviderUsageWindow["ki
 
 // Codex ids name slots, so pool by kind; other drivers' ids identify distinct allowances.
 function poolKey(driver: ServerProvider["driver"], window: ServerProviderUsageWindow): string {
-  return driver === "codex" ? window.kind : `${window.kind}:${window.id}`;
+  return driver === "codex" && window.kind !== "other"
+    ? window.kind
+    : `${window.kind}:${window.id}`;
 }
 
 function poolMember(account: LimitAccount, reported: ServerProviderUsageWindow, now: number) {
@@ -840,6 +842,9 @@ export function isUsageLimitsCommand(prompt: string): boolean {
   return prompt.trim().toLowerCase() === "/usage-limits";
 }
 
+const routingHubs = (sources: UsageLimitSourceSnapshots) =>
+  sources.filter((source) => source.kind === "cliproxy");
+
 // A hub that could not be read may route any driver. An HTTP quota source never lists accounts
 // here, so its failure says nothing about which providers have limits.
 const unreadableHub = (source: UsageLimitSourceSnapshots[number]) =>
@@ -852,7 +857,7 @@ export function hasProviderUsageLimits(
 ): boolean {
   return (
     providersWithLimits(providers).some((provider) => provider.driver === driver) ||
-    sources.some(
+    routingHubs(sources).some(
       (source) =>
         source.accounts.some((account) => account.driver === driver) || unreadableHub(source),
     )
@@ -865,7 +870,7 @@ export function sameUsageLimitCommandCoverage(
 ): boolean {
   const coverage = (sources: UsageLimitSourceSnapshots) =>
     new Set(
-      sources.flatMap((source) =>
+      routingHubs(sources).flatMap((source) =>
         unreadableHub(source) ? ["*"] : source.accounts.map((account) => String(account.driver)),
       ),
     );
@@ -881,7 +886,7 @@ export function withUsageLimitsCommands(
 ): ServerProvider[] {
   const supportedDrivers = new Set([
     ...providersWithLimits(providers).map((provider) => provider.driver),
-    ...sources.flatMap((source) => source.accounts.map((account) => account.driver)),
+    ...routingHubs(sources).flatMap((source) => source.accounts.map((account) => account.driver)),
   ]);
   const unreadableSource = sources.some(unreadableHub);
   return providers.map((provider) => {
@@ -955,7 +960,8 @@ export function collectProviderUsageLimits(
     hubs.length > 0
       ? hubRoutes(hubs, selected.driver, model)
       : (account: UsageLimitSourceAccount) => account.driver === selected.driver;
-  const shownHubs = hubs.length > 0 ? hubs : sources;
+  const shownHubs =
+    hubs.length > 0 ? hubs : sources.filter((source) => source.kind !== "opencodex");
   const drivers = new Set(
     shownHubs.flatMap((source) => source.accounts.filter(routes).map((account) => account.driver)),
   );

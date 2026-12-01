@@ -8,7 +8,7 @@ import {
   type ServerSettings,
   UsageLimitSourceConfig,
   settingsSecretLiteral,
-  type UsageLimitSourceId,
+  UsageLimitSourceId,
   type UsageLimitSourceSnapshot,
 } from "@t3tools/contracts";
 import { resolveServerBackgroundActivitySettings } from "@t3tools/shared/backgroundActivitySettings";
@@ -34,6 +34,7 @@ import { resolveSettingsSecrets } from "../secrets/settingsSecretValue.ts";
 import * as Settings from "../serverSettings.ts";
 import { windowLimitsModel } from "../provider/claudeUsageLimits.ts";
 import { makeCliproxyApi } from "./cliproxyApi.ts";
+import { readOpenCodexAccounts } from "./openCodex.ts";
 
 const decodeHttpQuotaJson = Schema.decodeUnknownEffect(Schema.fromJsonString(HttpQuotaResponse));
 const decodeHttpQuotaResponse = Effect.fn("UsageLimitSources.decodeHttpQuotaResponse")(function* (
@@ -97,7 +98,7 @@ function keepLastGoodReadings(
     const before = previous.find(
       (candidate) => candidate.id === source.id && candidate.endpoint === source.endpoint,
     );
-    if (!before) return source;
+    if (!before || source.kind === "opencodex") return source;
     return {
       ...source,
       accounts: source.accounts.map((account) => {
@@ -228,11 +229,30 @@ export const make = Effect.gen(function* () {
     const entries = Object.entries(settings?.usageLimitSources ?? {}).filter(
       ([, config]) => config.enabled,
     );
-    const snapshots = yield* Effect.forEach(
+    const snapshots: UsageLimitSourceSnapshot[] = yield* Effect.forEach(
       entries,
       ([id, config]) => readSource(id as UsageLimitSourceId, config),
       { concurrency: "unbounded" },
     );
+    if (settings?.openCodexUsageEnabled) {
+      const checkedAt = DateTime.formatIso(yield* DateTime.now);
+      const result = yield* Effect.tryPromise((signal) =>
+        readOpenCodexAccounts(checkedAt, signal),
+      ).pipe(Effect.result);
+      let sourceId = "opencodex";
+      while (sourceId in settings.usageLimitSources) sourceId += "-local";
+      const source: UsageLimitSourceSnapshot = {
+        id: UsageLimitSourceId.make(sourceId),
+        label: "OpenCodex",
+        kind: "opencodex",
+        checkedAt,
+        accounts: result._tag === "Success" ? result.success : [],
+        ...(result._tag === "Failure"
+          ? { error: "Could not read accounts from the OpenCodex CLI." }
+          : {}),
+      };
+      snapshots.push(source);
+    }
     yield* publish(keepLastGoodReadings(yield* Ref.get(stateRef), snapshots));
   }).pipe(refreshLock.withPermits(1), Effect.ignoreCause({ log: true }));
 
@@ -266,8 +286,11 @@ export const make = Effect.gen(function* () {
   }, refreshLock.withPermits(1));
 
   yield* settingsService.streamChanges.pipe(
-    Stream.map((settings) => settings.usageLimitSources),
-    Stream.changes,
+    Stream.changesWith(
+      (before, after) =>
+        before.openCodexUsageEnabled === after.openCodexUsageEnabled &&
+        Equal.equals(before.usageLimitSources, after.usageLimitSources),
+    ),
     Stream.runForEach(() => refresh),
     Effect.forkScoped,
   );
